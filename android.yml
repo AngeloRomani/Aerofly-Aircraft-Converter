@@ -1,0 +1,372 @@
+name: Build Aerofly Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/android.yml'
+      - 'aerofly_fs_4_aircraft_sdk_20231108.zip'
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build Android application
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Generate Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/aerofly/converter app/src/main/res/values
+          cat > settings.gradle.kts <<'GRADLE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "AeroflyAircraftConverter"
+          include(":app")
+          GRADLE
+
+          cat > build.gradle.kts <<'GRADLE'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          GRADLE
+
+          cat > gradle.properties <<'GRADLE'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          GRADLE
+
+          cat > app/build.gradle.kts <<'GRADLE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+          android {
+              namespace = "com.aerofly.converter"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.aerofly.converter"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              buildFeatures { compose = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+              implementation(composeBom)
+              androidTestImplementation(composeBom)
+              implementation("androidx.activity:activity-compose:1.10.0")
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              debugImplementation("androidx.compose.ui:ui-tooling")
+          }
+          GRADLE
+
+          cat > app/src/main/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:allowBackup="false"
+                  android:label="Aerofly Aircraft Converter"
+                  android:theme="@style/AppTheme"
+                  android:supportsRtl="true">
+                  <activity
+                      android:name="com.aerofly.converter.MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          XML
+
+          cat > app/src/main/res/values/styles.xml <<'XML'
+          <resources>
+              <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:statusBarColor">#0B1220</item>
+                  <item name="android:navigationBarColor">#0B1220</item>
+                  <item name="android:windowLightStatusBar">false</item>
+              </style>
+          </resources>
+          XML
+
+          cat > app/src/main/java/com/aerofly/converter/MainActivity.kt <<'KOTLIN'
+          package com.aerofly.converter
+
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.OpenableColumns
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.AirplanemodeActive
+          import androidx.compose.material.icons.filled.Archive
+          import androidx.compose.material.icons.filled.CheckCircle
+          import androidx.compose.material.icons.filled.CloudUpload
+          import androidx.compose.material.icons.filled.FolderOpen
+          import androidx.compose.material.icons.filled.Info
+          import androidx.compose.material.icons.filled.WarningAmber
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import java.io.File
+          import java.util.zip.ZipFile
+
+          private val Navy = Color(0xFF0B1220)
+          private val Panel = Color(0xFF151F30)
+          private val Blue = Color(0xFF55A6FF)
+          private val Muted = Color(0xFF9AAAC0)
+          private val Green = Color(0xFF35C98A)
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { AeroflyApp() }
+              }
+          }
+
+          @Composable
+          private fun AeroflyApp() {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              var selectedName by remember { mutableStateOf<String?>(null) }
+              var selectedUri by remember { mutableStateOf<Uri?>(null) }
+              var inspection by remember { mutableStateOf<String?>(null) }
+              var isInspecting by remember { mutableStateOf(false) }
+              var showInfo by remember { mutableStateOf(false) }
+              var showConversionInfo by remember { mutableStateOf(false) }
+              val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                  if (uri != null) {
+                      context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                      selectedUri = uri
+                      selectedName = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                          val index = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                          if (c.moveToFirst() && index >= 0) c.getString(index) else null
+                      } ?: uri.lastPathSegment ?: "Archivio selezionato"
+                      inspection = null
+                  }
+              }
+
+              MaterialTheme(colorScheme = darkColorScheme(
+                  primary = Blue, secondary = Green, background = Navy,
+                  surface = Panel, onBackground = Color.White, onSurface = Color.White
+              )) {
+                  Surface(modifier = Modifier.fillMaxSize(), color = Navy) {
+                      Column(
+                          modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+                          verticalArrangement = Arrangement.spacedBy(18.dp)
+                      ) {
+                          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                              Box(Modifier.size(48.dp).background(Blue.copy(alpha = .16f), RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+                                  Icon(Icons.Default.AirplanemodeActive, null, tint = Blue, modifier = Modifier.size(27.dp))
+                              }
+                              Column(Modifier.weight(1f)) {
+                                  Text("AEROFLY", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                                  Text("AIRCRAFT CONVERTER", color = Muted, fontSize = 11.sp, letterSpacing = 1.4.sp)
+                              }
+                              IconButton(onClick = { showInfo = true }) { Icon(Icons.Default.Info, "Informazioni", tint = Muted) }
+                          }
+
+                          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                              Text("Aircraft workspace", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                              Text("Prepara e verifica i pacchetti sorgente per Aerofly FS 4.", color = Muted, fontSize = 14.sp)
+                          }
+
+                          Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                              Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                  Row(verticalAlignment = Alignment.CenterVertically) {
+                                      Text("SOURCE PACKAGE", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                                      Spacer(Modifier.weight(1f))
+                                      Surface(color = Blue.copy(alpha = .14f), shape = CircleShape) {
+                                          Text("ZIP", color = Blue, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                      }
+                                  }
+                                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                      Icon(Icons.Default.Archive, null, tint = Blue, modifier = Modifier.size(30.dp))
+                                      Column(Modifier.weight(1f)) {
+                                          Text(selectedName ?: "Nessun archivio selezionato", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                          Text(if (selectedName == null) "Seleziona un pacchetto ZIP aircraft" else "Archivio pronto per il controllo", color = Muted, fontSize = 12.sp)
+                                      }
+                                  }
+                                  Button(
+                                      onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                                      modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                                  ) {
+                                      Icon(Icons.Default.FolderOpen, null)
+                                      Spacer(Modifier.width(8.dp))
+                                      Text("SELEZIONA ARCHIVIO ZIP", fontWeight = FontWeight.Bold)
+                                  }
+                                  OutlinedButton(
+                                      onClick = {
+                                          val uri = selectedUri ?: return@OutlinedButton
+                                          isInspecting = true
+                                          inspection = null
+                                          scope.launch {
+                                              val result = withContext(Dispatchers.IO) {
+                                                  runCatching {
+                                                      val temp = File(context.cacheDir, "selected_aircraft.zip")
+                                                      context.contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
+                                                      ZipFile(temp).use { zip ->
+                                                          val names = zip.entries().asSequence().map { it.name.lowercase() }.toList()
+                                                          val exe = names.any { it.endsWith(".exe") && it.contains("converter") }
+                                                          val readme = names.any { it.endsWith("readme.txt") }
+                                                          "Archivio leggibile: ${names.size} elementi. Installer converter: ${if (exe) "presente" else "non rilevato"}. README: ${if (readme) "presente" else "non rilevato"}."
+                                                      }
+                                                  }.getOrElse { "Impossibile leggere l'archivio: ${it.message ?: "formato non valido"}" }
+                                              }
+                                              inspection = result
+                                              isInspecting = false
+                                          }
+                                      },
+                                      modifier = Modifier.fillMaxWidth(), enabled = selectedUri != null && !isInspecting,
+                                      shape = RoundedCornerShape(12.dp)
+                                  ) {
+                                      if (isInspecting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                      else Icon(Icons.Default.CheckCircle, null)
+                                      Spacer(Modifier.width(8.dp))
+                                      Text(if (isInspecting) "VERIFICA IN CORSO" else "VERIFICA ARCHIVIO")
+                                  }
+                                  inspection?.let {
+                                      Text(it, color = if (it.startsWith("Archivio leggibile")) Green else Color(0xFFFFB86B), fontSize = 12.sp)
+                                  }
+                              }
+                          }
+
+                          Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                              Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                  Text("CONVERSION PIPELINE", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                                  PipelineRow("01", "Selezione sorgenti", "Archivio ZIP locale", true)
+                                  PipelineRow("02", "Controllo pacchetto", "Verifica struttura ZIP", selectedName != null)
+                                  PipelineRow("03", "Motore Aerofly", "Richiede ambiente Windows + Aerofly FS 4", false)
+                                  PipelineRow("04", "Esportazione aircraft", "Non ancora disponibile", false)
+                              }
+                          }
+
+                          Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF3B2A17)), shape = RoundedCornerShape(16.dp)) {
+                              Row(Modifier.padding(15.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                                  Icon(Icons.Default.WarningAmber, null, tint = Color(0xFFFFC078))
+                                  Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                      Text("Motore di conversione non configurato", color = Color(0xFFFFD6A3), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                      Text("L'SDK incluso documenta un convertitore Windows 10 64-bit e richiede Aerofly FS 4 installato. Questa versione Android seleziona e verifica gli ZIP, ma non dichiara di convertire ancora gli aircraft.", color = Color(0xFFE9C9A6), fontSize = 12.sp, lineHeight = 18.sp)
+                                      TextButton(onClick = { showConversionInfo = true }, contentPadding = PaddingValues(0.dp)) {
+                                          Text("DETTAGLI REQUISITI", color = Color(0xFFFFC078), fontWeight = FontWeight.Bold)
+                                      }
+                                  }
+                              }
+                          }
+
+                          Button(
+                              onClick = { showConversionInfo = true },
+                              modifier = Modifier.fillMaxWidth().height(54.dp),
+                              enabled = selectedUri != null,
+                              shape = RoundedCornerShape(14.dp),
+                              colors = ButtonDefaults.buttonColors(disabledContainerColor = Panel)
+                          ) {
+                              Icon(Icons.Default.CloudUpload, null)
+                              Spacer(Modifier.width(9.dp))
+                              Text("AVVIA CONVERSIONE", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                          }
+                          Text("AEROFLY TOOLKIT  •  ANDROID CLIENT  •  VERSION 1.0.0", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                      }
+                  }
+              }
+
+              if (showInfo) AlertDialog(
+                  onDismissRequest = { showInfo = false },
+                  confirmButton = { TextButton(onClick = { showInfo = false }) { Text("CHIUDI") } },
+                  title = { Text("Aerofly Aircraft Converter") },
+                  text = { Text("Interfaccia Android per selezionare e controllare pacchetti ZIP dell'SDK Aerofly FS 4. La compilazione APK è automatizzata da GitHub Actions.") },
+                  containerColor = Panel
+              )
+              if (showConversionInfo) AlertDialog(
+                  onDismissRequest = { showConversionInfo = false },
+                  confirmButton = { TextButton(onClick = { showConversionInfo = false }) { Text("HO CAPITO") } },
+                  title = { Text("Requisito del convertitore originale") },
+                  text = { Text("Il readme.txt contenuto nell'SDK richiede Windows 10 a 64 bit e Aerofly FS 4 installato. Il runner GitHub standard non dispone automaticamente di questa installazione. Prima di attivare la conversione remota serve predisporre un runner Windows autorizzato con il simulatore e il converter installati.") },
+                  containerColor = Panel
+              )
+          }
+
+          @Composable
+          private fun PipelineRow(number: String, title: String, subtitle: String, done: Boolean) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                  Box(Modifier.size(34.dp).background(if (done) Green.copy(alpha = .15f) else Color(0xFF263449), CircleShape), contentAlignment = Alignment.Center) {
+                      Text(number, color = if (done) Green else Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                  }
+                  Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                      Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                      Text(subtitle, color = Muted, fontSize = 11.sp)
+                  }
+                  if (done) Icon(Icons.Default.CheckCircle, null, tint = Green, modifier = Modifier.size(18.dp))
+              }
+          }
+          KOTLIN
+
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aerofly-Aircraft-Converter-Android-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
